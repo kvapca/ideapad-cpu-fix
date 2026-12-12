@@ -2,6 +2,7 @@
 # Install or update (or with --uninstall, remove) the IdeaPad 400 MHz fix.
 set -e
 cd "$(dirname "$0")"
+[ "$(id -u)" = 0 ] || { echo "Run as root: sudo sh $0${1:+ $1}"; exit 1; }
 
 if [ "$1" = "--uninstall" ]; then
     systemctl disable --now cpu-profile-sync.service 2>/dev/null || true

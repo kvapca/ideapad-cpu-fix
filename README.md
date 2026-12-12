@@ -5,6 +5,19 @@ Fixes the CPU getting stuck at **400 MHz** on a Lenovo IdeaPad 5 14ITL05
 or under heavy load, and lasts until a reboot. Temperatures stay low (< 50 °C), so it
 is **not** thermal throttling.
 
+## Tested on
+
+One laptop so far: IdeaPad 5 14ITL05 (82FE), i7-1165G7, BIOS FKCN51WW (V3.14), on Ubuntu
+with kernel 7.0.0-44, systemd 255, power-profiles-daemon 0.21, thermald 2.5.6 and
+intel_pstate. Diagnosed in December 2026.
+
+Other Lenovo laptops with the same symptoms may have the same firmware behaviour, but the
+limit check (step 3 under [Fix](#fix)) uses this model's values. Run `./diagnose.sh` to see
+yours. If they differ, every run cycles profiles for about 2 minutes and then logs a
+`WARNING`, though it still sets the right profile in the end. Adjust the thresholds in
+`landed()` in `cpu-profile-sync`. `install.sh` warns on other models. Reports from other
+models are welcome as issues, with the output of `./diagnose.sh compare`.
+
 ## Cause
 
 The firmware (EC/BIOS) sets the CPU power limits from the platform profile
@@ -31,8 +44,9 @@ menu). Three things go wrong:
    two profiles, e.g. balanced with **27 / 15 W** (~2.5 GHz instead of 3.1). Settled values,
    the same on AC and battery: power-saver 9/50, balanced 27/50, performance 35/50 W.
 
-Ruled out: thermals, the cpufreq governor and EPP (`powersave` + EPP `performance` is normal
-for intel_pstate), turbo being disabled (`no_turbo=0`), and battery health (94 %, 113 cycles).
+Ruled out: thermals, thermald (`--adaptive`), the cpufreq governor and EPP (`powersave` +
+EPP `performance` is normal for intel_pstate), turbo being disabled (`no_turbo=0`), and
+battery health (94 %, 113 cycles).
 
 ## Fix
 
@@ -46,13 +60,12 @@ plugged in or removed. Each run:
    performance, ≥ 20 W for balanced, PL2 ≥ 40 W. The via profile's values don't pass.
 4. Starts over, up to 5 times, if the limits are wrong, the charger was plugged in or removed
    meanwhile, or the laptop slept during the run. A plug or wake during a run doesn't
-   start a new run: systemd merges it into the one already going. (On 2026-12-12 the lid
-   was opened and closed again within 10 s, so the laptop slept mid-run and the CPU stayed
-   stuck after the next wake.)
+   start a new run: systemd merges it into the one already going. Without this, opening
+   the lid and closing it again within a few seconds left the CPU stuck after the next wake.
 5. Logs one line, e.g. `ac=0 -> balanced (PL1=27W PL2=50W) ok`. `after retry` means the
    limits needed another try; `redone after a sleep during the run` means a sleep interrupted it.
 
-A run takes ~12 s. It sets the profile through power-profiles-daemon, or writes
+A run takes ~15 s. It sets the profile through power-profiles-daemon, or writes
 `platform_profile` directly if the daemon isn't running.
 
 | File | Installed to | Role |
@@ -61,9 +74,13 @@ A run takes ~12 s. It sets the profile through power-profiles-daemon, or writes
 | `cpu-profile-sync.service` | `/etc/systemd/system/` | runs it at boot and after a wake |
 | `99-cpu-profile-sync.rules` | `/etc/udev/rules.d/` | runs it on charger plug/unplug |
 
+Needs systemd and udev; power-profiles-daemon is recommended. Installing needs root, so
+read the scripts first: they're short.
+
 ```sh
+git clone https://github.com/kvapca/ideapad-cpu-fix && cd ideapad-cpu-fix
 sudo sh ./install.sh               # install or update, no need to uninstall first
-sudo sh ./install.sh --uninstall
+sudo sh ./install.sh --uninstall   # removes all three files
 journalctl -t cpu-profile-sync -n 5   # recent runs
 ./diagnose.sh load                    # all-core ~3 GHz on battery, ~4 GHz on AC
 ```
@@ -93,5 +110,6 @@ performance.
   sudo turbostat --quiet --show Busy%,Bzy_MHz,PkgWatt,PkgTmp --interval 1
   ```
 
-Diagnosed 2026-12-05 on Ubuntu, kernel 7.0.0-44-generic, systemd 255,
-power-profiles-daemon 0.21, thermald 2.5.6 (`--adaptive`, not implicated), intel_pstate active.
+## License
+
+MIT, see [LICENSE](LICENSE).

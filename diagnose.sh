@@ -42,7 +42,7 @@ case "$1" in
     load) echo; loadtest ;;
     compare)
         for p in balanced performance; do
-            echo; powerprofilesctl set $p; sleep 4; loadtest; sleep 8
+            echo; powerprofilesctl set $p; sleep 6; loadtest; sleep 8
         done
         echo; echo "Profile left on performance - run 'cpu-profile-sync' or replug to restore the automatic choice." ;;
 esac
