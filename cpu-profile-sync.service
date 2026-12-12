@@ -1,0 +1,12 @@
+[Unit]
+Description=Pick CPU power profile for AC/battery (IdeaPad 400 MHz fix)
+After=power-profiles-daemon.service suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target
+Wants=power-profiles-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/cpu-profile-sync
+
+[Install]
+# boot + after every resume
+WantedBy=multi-user.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target

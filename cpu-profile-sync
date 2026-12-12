@@ -1,0 +1,75 @@
+#!/bin/sh
+# cpu-profile-sync: pick the platform profile from the power source (AC ->
+# performance, battery -> balanced) and make the Lenovo firmware re-apply its
+# CPU power limits. IdeaPad 5 14ITL05 400 MHz fix; README.md explains why.
+
+MMIO=/sys/class/powercap/intel-rapl-mmio:0
+
+on_ac() {
+    for ps in /sys/class/power_supply/*; do
+        [ "$(cat "$ps/type")" = Mains ] && [ "$(cat "$ps/online")" = 1 ] && { echo 1; return; }
+    done 2>/dev/null
+    echo 0
+}
+
+watts()  { echo $(( $(cat "$MMIO/constraint_$1_power_limit_uw" 2>/dev/null || echo 0) / 1000000 )); }
+limits() { echo "PL1=$(watts 0)W PL2=$(watts 1)W"; }
+
+# Have the target's own limits landed? Settled values are power-saver 9/50,
+# balanced 27/50 and performance 35/50 W, so the via profile's don't pass.
+landed() {
+    [ -r "$MMIO/constraint_0_power_limit_uw" ] || return 0   # nothing to check
+    case "$1" in performance) min=33 ;; *) min=20 ;; esac
+    [ "$(watts 0)" -ge "$min" ] && [ "$(watts 1)" -ge 40 ]
+}
+
+# Did the laptop sleep since mark()? The suspend count catches suspend, the
+# clock catches hibernation (an attempt takes well under 300 s).
+mark()  { w0=$(cat /sys/power/suspend_stats/success 2>/dev/null); t0=$(date +%s); }
+slept() {
+    [ "$(cat /sys/power/suspend_stats/success 2>/dev/null)" != "$w0" ] ||
+    [ $(( $(date +%s) - t0 )) -gt 300 ]
+}
+
+# Through power-profiles-daemon so its saved state stays in sync; straight to
+# the kernel if the daemon isn't running.
+set_profile() {
+    /usr/bin/powerprofilesctl set "$1" 2>/dev/null && return
+    case "$1" in power-saver) echo low-power ;; *) echo "$1" ;; esac \
+        > /sys/firmware/acpi/platform_profile
+}
+
+# Switch via another profile first, so the firmware really re-applies the
+# target's limits, and give it 7 s to finish that (it works in steps). Then
+# wait up to 12 s for the target's limits to land and stay put.
+apply() {   # $1 = via profile, $2 = target profile
+    set_profile "$1"
+    sleep 7
+    set_profile "$2"
+    for i in $(seq 24); do
+        sleep 0.5
+        slept && return 1
+        landed "$2" && sleep 2 && landed "$2" && return 0
+    done
+    return 1
+}
+
+# Repeat until an attempt ends with the limits right, the same power source and
+# no sleep in between. A plug, unplug or wake that happens during a run is
+# merged by systemd into that run, so the run has to cover it itself.
+retry="" note=""
+for attempt in 1 2 3 4 5; do
+    sleep 2                                   # let the firmware settle after a wake or plug
+    mark
+    ac=$(on_ac)
+    if [ "$ac" = 1 ]; then want=performance via=balanced; else want=balanced via=power-saver; fi
+    apply "$via" "$want" && ok=1 || ok=0
+    if slept; then note=", redone after a sleep during the run"
+    elif [ "$ok" = 0 ]; then retry=" after retry"
+    elif [ "$(on_ac)" = "$ac" ]; then break
+    fi
+done
+
+[ "$ok" = 1 ] && status="ok$retry" || status="WARNING: limits still look wrong"
+logger -t cpu-profile-sync "ac=$ac -> $want ($(limits)) $status$note" 2>/dev/null
+exit 0

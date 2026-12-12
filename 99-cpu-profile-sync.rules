@@ -1,0 +1,2 @@
+# Re-pick the CPU power profile whenever the charger is plugged in or removed.
+SUBSYSTEM=="power_supply", ACTION=="change", ATTR{type}=="Mains", RUN+="/usr/bin/systemctl start --no-block cpu-profile-sync.service"
