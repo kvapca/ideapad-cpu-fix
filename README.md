@@ -5,18 +5,32 @@ Fixes the CPU getting stuck at **400 MHz** on a Lenovo IdeaPad 5 14ITL05
 or under heavy load, and lasts until a reboot. Temperatures stay low (< 50 °C), so it
 is **not** thermal throttling.
 
+## Install
+
+Needs systemd and udev; power-profiles-daemon is recommended. Installing needs root, so
+read the scripts first: they're short.
+
+```sh
+git clone https://github.com/kvapca/ideapad-cpu-fix && cd ideapad-cpu-fix
+sudo sh ./install.sh               # install or update, no need to uninstall first
+sudo sh ./install.sh --uninstall   # removes all three files
+```
+
+Check that it works:
+
+```sh
+journalctl -t cpu-profile-sync -n 5   # recent runs, e.g. "ac=0 -> balanced (PL1=27W PL2=50W) ok"
+./diagnose.sh load                    # all-core ~3 GHz on battery, ~4 GHz on AC
+```
+
+To unstick it once without installing: switch the profile in the system menu and back,
+or run `./cpu-profile-sync` (no root needed).
+
 ## Tested on
 
-One laptop so far: IdeaPad 5 14ITL05 (82FE), i7-1165G7, BIOS FKCN51WW (V3.14), on Ubuntu
-with kernel 7.0.0-44, systemd 255, power-profiles-daemon 0.21, thermald 2.5.6 and
-intel_pstate. Diagnosed in December 2026.
-
-Other Lenovo laptops with the same symptoms may have the same firmware behaviour, but the
-limit check (step 3 under [Fix](#fix)) uses this model's values. Run `./diagnose.sh` to see
-yours. If they differ, every run cycles profiles for about 2 minutes and then logs a
-`WARNING`, though it still sets the right profile in the end. Adjust the thresholds in
-`landed()` in `cpu-profile-sync`. `install.sh` warns on other models. Reports from other
-models are welcome as issues, with the output of `./diagnose.sh compare`.
+One laptop: IdeaPad 5 14ITL05 (82FE), i7-1165G7, BIOS FKCN51WW (V3.14), on Ubuntu with
+kernel 7.0.0-44, systemd 255, power-profiles-daemon 0.21, thermald 2.5.6 and intel_pstate,
+in December 2026. For other laptops, see [Other models](#other-models).
 
 ## Cause
 
@@ -48,7 +62,7 @@ Ruled out: thermals, thermald (`--adaptive`), the cpufreq governor and EPP (`pow
 EPP `performance` is normal for intel_pstate), turbo being disabled (`no_turbo=0`), and
 battery health (94 %, 113 cycles).
 
-## Fix
+## How it works
 
 `cpu-profile-sync` runs at boot, after every wake from sleep, and when the charger is
 plugged in or removed. Each run:
@@ -58,12 +72,10 @@ plugged in or removed. Each run:
    its limits (clears 2) and finishes before the next switch (avoids 3).
 3. Sets the target profile and checks that its own limits have landed: PL1 ≥ 33 W for
    performance, ≥ 20 W for balanced, PL2 ≥ 40 W. The via profile's values don't pass.
-4. Starts over, up to 5 times, if the limits are wrong, the charger was plugged in or removed
-   meanwhile, or the laptop slept during the run. A plug or wake during a run doesn't
-   start a new run: systemd merges it into the one already going. Without this, opening
-   the lid and closing it again within a few seconds left the CPU stuck after the next wake.
-5. Logs one line, e.g. `ac=0 -> balanced (PL1=27W PL2=50W) ok`. `after retry` means the
-   limits needed another try; `redone after a sleep during the run` means a sleep interrupted it.
+4. Starts over, up to 5 times, if the limits are wrong, the charger was plugged in or
+   removed, or the laptop slept during the run.
+5. Logs one line ending in `ok`, `ok after retry` or `WARNING: limits still look wrong`,
+   plus `redone after a sleep during the run` if a sleep interrupted it.
 
 A run takes ~15 s. It sets the profile through power-profiles-daemon, or writes
 `platform_profile` directly if the daemon isn't running.
@@ -74,21 +86,8 @@ A run takes ~15 s. It sets the profile through power-profiles-daemon, or writes
 | `cpu-profile-sync.service` | `/etc/systemd/system/` | runs it at boot and after a wake |
 | `99-cpu-profile-sync.rules` | `/etc/udev/rules.d/` | runs it on charger plug/unplug |
 
-Needs systemd and udev; power-profiles-daemon is recommended. Installing needs root, so
-read the scripts first: they're short.
-
-```sh
-git clone https://github.com/kvapca/ideapad-cpu-fix && cd ideapad-cpu-fix
-sudo sh ./install.sh               # install or update, no need to uninstall first
-sudo sh ./install.sh --uninstall   # removes all three files
-journalctl -t cpu-profile-sync -n 5   # recent runs
-./diagnose.sh load                    # all-core ~3 GHz on battery, ~4 GHz on AC
-```
-
 Choosing Performance on battery by hand brings the clamp back until the next plug, unplug
 or wake; on battery Balanced is full speed anyway. Power Saver gets replaced the same way.
-To unstick it by hand without installing: switch the profile in the system menu and back,
-or run `./cpu-profile-sync` (no root needed).
 
 ## If it comes back
 
@@ -109,6 +108,15 @@ performance.
   sudo rdmsr -a 0x64F; sudo rdmsr -a 0x1FC
   sudo turbostat --quiet --show Busy%,Bzy_MHz,PkgWatt,PkgTmp --interval 1
   ```
+
+## Other models
+
+Other Lenovo laptops with the same symptoms may have the same firmware behaviour, but the
+limit check (step 3 of [How it works](#how-it-works)) uses this model's values. Run
+`./diagnose.sh` to see yours. If they differ, each run cycles profiles for about 2 minutes,
+logs a `WARNING`, and still ends on the right profile; adjust the thresholds in `landed()`
+in `cpu-profile-sync`. `install.sh` warns on other models. Reports are welcome as issues,
+with the output of `./diagnose.sh compare`.
 
 ## License
 
